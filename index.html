@@ -747,31 +747,60 @@ body {
   cursor:pointer;
   font-weight:600
 }
-#loading{
-  display:none;
-  padding:18px;
-  align-items:center;
-  justify-content:center;
-  flex-shrink:0;
+/* ---------- Loading bar (INSIDE the Chatify pill, full width) ---------- */
+header { position: absolute; } /* ensure containing block */
+#loading {
+    display: none;
+    position: absolute;
+    left: 24px;
+    right: 24px;
+    bottom: 2px;
+    height: 3px;
+    z-index: 11;
+    pointer-events: none;
+    border-radius: 999px;
+    overflow: hidden;
+    background: rgba(0,0,0,0.18);
+    transition: left 0.25s ease, right 0.25s ease, bottom 0.25s ease;
+    will-change: left, right;
+    contain: strict;
 }
-
-.loader{
-  width:36px;
-  height:36px;
-  background-image:url("https://res.cloudinary.com/dceqg5cky/image/upload/v1767927041/176792680500277049_fny3u3.png");
-  background-size:contain;
-  background-repeat:no-repeat;
-  background-position:center;
-  animation:spin 3s linear infinite;
-  height: 180px;
+#loading.active { display: block !important; }
+#loading .loader {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
 }
-
-@keyframes spin{
-  to{
-    transform:rotate(360deg);
-  }
+#loading .loader::after {
+    content: '';
+    position: absolute;
+    top: 0; left: 0;
+    height: 100%;
+    width: 35%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #ffffff, #b9ffcb);
+    /* Faster + smoother + eased looping */
+    animation: loadingSweep 0.59s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
 }
-
+/* Condensed pill: shrink the inner padding so the bar tracks it */
+#loading.condensed {
+    left: 16px;
+    right: 16px;
+    bottom: 1.2px;
+    height: 2.5px;
+    /* Use `transform`-only animation timing; keep geometry instant so it
+       doesn't fight the child sweep and cause repaint thrash */
+    transition: none;
+}
+@keyframes loadingSweep {
+    0%   { left: -35%; }
+    100% { left: 100%; }
+}
+@media (max-width:480px) {
+    #loading { left: 14px; right: 14px; bottom: 6px; height: 2.5px; }
+    #loading.condensed { left: 10px; right: 10px; bottom: 4px; }
+}
 
 
 
@@ -1594,6 +1623,7 @@ We may update these terms periodically. Continued use of the app after changes m
   <button id="adminBtn" class="admin-panel-btn" style="display:none">Admin</button>
   <button id="signoutBtn" class="button-clear" title="Sign out" style="color:salmon">Sign out</button>
 </div>
+  <div id="loading"><div class="loader"></div></div>
   </header>
   <!-- Server Creation Modal -->
 <div id="serverModal" class="profile-modal">
@@ -1658,7 +1688,7 @@ We may update these terms periodically. Continued use of the app after changes m
   </div>
 </div>
 
-  <div id="loading"><div class="loader"></div></div>
+  
   <div id="chat" role="log" aria-live="polite"></div>
 
  <footer>
@@ -2111,7 +2141,7 @@ async function fetchRecent(reset = true) {
   if (isLoadingMessages) return;
   isLoadingMessages = true;
   
-  loadingDiv.style.display = 'flex';
+  loadingDiv.classList.remove('active');
   
   try {
     if (reset) {
@@ -2124,7 +2154,7 @@ async function fetchRecent(reset = true) {
     }
     
     if (!hasMoreMessages) {
-      loadingDiv.style.display = 'none';
+      loadingDiv.classList.remove('active');
       isLoadingMessages = false;
       return;
     }
@@ -2178,7 +2208,7 @@ async function fetchRecent(reset = true) {
   } catch (e) {
     console.error('Fetch error:', e);
   } finally {
-    loadingDiv.style.display = 'none';
+    loadingDiv.classList.remove('active');
     isLoadingMessages = false;
   }
 }
@@ -2231,7 +2261,7 @@ async function loadMorePrivateMessages() {
     
     isLoadingMore = true;
     lastLoadTime = now;
-    loadingDiv.style.display = 'flex';
+    loadingDiv.classList.remove('active'); loadingDiv.classList.add('active');
     
     try {
         // ✅ DIRECT Supabase query with RLS
@@ -2276,7 +2306,7 @@ async function loadMorePrivateMessages() {
     } catch (err) {
         console.error('Load more error:', err);
     } finally {
-        loadingDiv.style.display = 'none';
+        loadingDiv.classList.remove('active');
         isLoadingMore = false;
     }
 }
@@ -3335,25 +3365,6 @@ migrateOldMessages(); // ADD THIS LINE
 // REPLACE your existing server change listener with this
 // REPLACE your existing serverSelect event listener with this
 // REPLACE your serverSelect event listener with this
-document.getElementById('serverSelect').addEventListener('change', async (e) => {
-    const newServer = e.target.value;
-    console.log('Switching to server:', newServer);
-    
-    currentServer = newServer;
-    
-    // Clear everything
-    messages = [];
-    displayed.clear();
-    chatDiv.innerHTML = '';
-    
-    if (newServer === 'public') {
-        stopPrivateAutoRefresh();
-        await fetchRecent(true);
-    } else {
-        await fetchPrivateServerMessages();
-        startPrivateAutoRefresh(); 
-    }
-});
 
 
 
@@ -3643,8 +3654,21 @@ el.querySelectorAll('.reaction').forEach(reaction => {
     el.appendChild(menu);
   }
 
-  chatDiv.appendChild(el);
-  attachEmojiPickerToMessage(el, msg.id);
+        chatDiv.appendChild(el);
+  // Attach picker only when the user actually wants it (hover / click on 😀)
+  if (!el.dataset.pickerAttached) {
+    const btn = el.querySelector('.emoji-picker-btn');
+    if (btn) {
+      const once = () => {
+        attachEmojiPickerToMessage(el, msg.id);
+        el.dataset.pickerAttached = '1';
+        btn.removeEventListener('mouseenter', once);
+        btn.removeEventListener('click', once);
+      };
+      btn.addEventListener('mouseenter', once, { once: true });
+      btn.addEventListener('click', once, { once: true });
+    }
+  }
   if(live && currentUser && msg.username !== currentUser.username && !msg.deleted){
     if (!isTabActive) {
       if(msg.message && msg.message.includes('@' + currentUser.username)){
@@ -3755,14 +3779,15 @@ function attachEmojiPickerToMessage(messageElement, messageId) {
         };
     }
     
-    // Close picker when clicking elsewhere
-    const closePicker = (e) => {
-        if (!messageElement.contains(e.target)) {
-            pickerContainer.style.display = 'none';
-        }
-    };
-    document.removeEventListener('click', closePicker);
-    document.addEventListener('click', closePicker);
+        // Close picker on outside click — single delegated listener
+    if (!window.__pickerDelegated) {
+        window.__pickerDelegated = true;
+        document.addEventListener('click', (e) => {
+            document.querySelectorAll('.custom-emoji-picker-container').forEach(p => {
+                if (!p.parentElement.contains(e.target)) p.style.display = 'none';
+            });
+        });
+    }
 }
 
 
@@ -3929,6 +3954,7 @@ function handleHeaderScroll() {
     // If at the bottom, always expand
     if (isAtBottom) {
         header.classList.remove('scrolled');
+        loadingDiv.classList.remove('condensed');
         lastDirection = direction;
         lastScrollTop = scrollTop;
         return;
@@ -3947,10 +3973,12 @@ function handleHeaderScroll() {
     // If scrolling down (and not at bottom), collapse
     if (direction === 'down' && !isAtBottom) {
         header.classList.add('scrolled');
+        loadingDiv.classList.add('condensed');
     }
     // If scrolling up (and not at bottom), expand
     else if (direction === 'up' && !isAtBottom) {
         header.classList.add('scrolled');
+        loadingDiv.classList.add('condensed');
     }
     
     lastDirection = direction;
@@ -4502,7 +4530,7 @@ async function fetchRecent(reset = true) {
   if (isLoadingMessages) return;
   isLoadingMessages = true;
   
-  loadingDiv.style.display = 'flex';
+  loadingDiv.classList.remove('active'); loadingDiv.classList.add('active');
   
   try {
     if (reset) {
@@ -4514,7 +4542,7 @@ async function fetchRecent(reset = true) {
     }
     
     if (!hasMoreMessages) {
-      loadingDiv.style.display = 'none';
+      loadingDiv.classList.remove('active');
       isLoadingMessages = false;
       return;
     }
@@ -4574,7 +4602,7 @@ async function fetchRecent(reset = true) {
   } catch (e) {
     console.error('Fetch error:', e);
   } finally {
-    loadingDiv.style.display = 'none';
+    loadingDiv.classList.remove('active');
     isLoadingMessages = false;
   }
 }
@@ -4616,11 +4644,6 @@ chatDiv.addEventListener('scroll', function() {
     }
 });
 
-// Server change listener
-document.getElementById('serverSelect').addEventListener('change', (e) => {
-  currentServer = e.target.value;
-  fetchRecent(true);
-});
 
 
 
@@ -8081,13 +8104,13 @@ function stopPrivateServerNotificationPolling() {
 async function fetchRecent(reset = true) {
   if (isLoadingMessages) return;
   isLoadingMessages = true;
-  loadingDiv.style.display = 'flex';
+  loadingDiv.classList.remove('active'); loadingDiv.classList.add('active');
   try {
     if (reset) {
       messagePage = 0; hasMoreMessages = true; messages = [];
       displayed.clear(); oldestMessageDate = null; chatDiv.innerHTML = '';
     }
-    if (!hasMoreMessages) { loadingDiv.style.display = 'none'; isLoadingMessages = false; return; }
+    if (!hasMoreMessages) { loadingDiv.classList.remove('active'); isLoadingMessages = false; return; }
 
     const { data, error } = await supabase.rpc('get_server_messages', {
       p_server_id: currentServer,
@@ -8115,7 +8138,7 @@ async function fetchRecent(reset = true) {
   } catch (e) {
     console.error('Fetch error:', e);
   } finally {
-    loadingDiv.style.display = 'none';
+    loadingDiv.classList.remove('active');
     isLoadingMessages = false;
   }
 }
@@ -8146,7 +8169,7 @@ async function loadMorePrivateMessages() {
   const oldestMessage = messages[0];
   if (!oldestMessage || !oldestMessage.created_at) return;
 
-  isLoadingMore = true; lastLoadTime = now; loadingDiv.style.display = 'flex';
+  isLoadingMore = true; lastLoadTime = now; loadingDiv.style.display = 'none'; loadingDiv.classList.add('active');
   try {
     const { data, error } = await supabase.rpc('get_server_messages', {
       p_server_id: currentServer, p_username: currentUser.username,
@@ -8168,7 +8191,7 @@ async function loadMorePrivateMessages() {
       chatDiv.scrollTop = oldScrollTop + (chatDiv.scrollHeight - oldScrollHeight);
     }
   } catch (err) { console.error('loadMore error:', err); }
-  finally { loadingDiv.style.display = 'none'; isLoadingMore = false; }
+  finally { loadingDiv.classList.remove('active'); isLoadingMore = false; }
 }
 
 
@@ -9423,19 +9446,25 @@ imageFileInput.addEventListener('change', async (e) => {
       .forEach(enhancePicker);
   }
 
-  const observer = new MutationObserver((mutations) => {
+    const observer = new MutationObserver((mutations) => {
+    // Only process if a picker container was actually added
+    let hasPickerNode = false;
     for (const m of mutations) {
       for (const node of m.addedNodes) {
         if (node.nodeType !== 1) continue;
-        if (node.classList &&
-            node.classList.contains('custom-emoji-picker-container')) {
-          enhancePicker(node);
-        } else if (node.querySelectorAll) {
-          node.querySelectorAll('.custom-emoji-picker-container')
-            .forEach(enhancePicker);
+        if ((node.classList && node.classList.contains('custom-emoji-picker-container')) ||
+            (node.querySelector && node.querySelector('.custom-emoji-picker-container'))) {
+          hasPickerNode = true;
+          break;
         }
       }
+      if (hasPickerNode) break;
     }
+    if (!hasPickerNode) return;
+
+    // Process only pickers that haven't been enhanced yet
+    document.querySelectorAll('.custom-emoji-picker-container:not([data-enhanced="true"])')
+      .forEach(enhancePicker);
   });
 
   function start() {
