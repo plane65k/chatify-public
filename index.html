@@ -1570,7 +1570,488 @@ We may update these terms periodically. Continued use of the app after changes m
  
       </div>
       
-      <button id="pinBtn">Enter Chat</button>
+     
+      <div style="display:grid;grid-template-columns:minmax(0,1fr) 104px;gap:8px;width:100%;margin-top:4px;align-items:stretch;">
+        <button id="pinBtn" style="width:100% !important;height:38px;margin:0;padding:0 12px;border-radius:12px;font-size:14px;font-weight:500;">Enter Chat</button>
+        <button id="googleSignInBtn" type="button" aria-label="Continue with Google" title="Continue with Google" style="width:104px !important;height:38px;margin:0;padding:0 10px;border-radius:12px;border:2px solid var(--border-color);background:var(--card-background);color:var(--text-color);display:flex;align-items:center;justify-content:center;gap:7px;font-size:14px;font-weight:500;cursor:pointer;box-shadow:none;">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style="flex:0 0 auto;">
+            <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+            <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+            <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
+            <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
+          </svg>
+          <span id="googleSignInLabel">Google</span>
+        </button>
+      </div>
+
+      <div id="googleAuthStatus" role="status" aria-live="polite" style="display:none;margin-top:8px;text-align:center;font-size:12px;line-height:1.4;color:var(--text-color);font-weight:500;"></div>
+
+      <div id="googleLinkPanel" hidden style="margin-top:10px;padding:12px;border:1px solid var(--border-color);border-radius:12px;background:var(--secondary-background);">
+        <div id="googleLinkText" style="font-size:12px;line-height:1.45;color:var(--text-color);font-weight:500;"></div>
+        <div style="display:flex;gap:8px;margin-top:10px;">
+          <button id="googleLinkBtn" type="button" style="flex:1 1 0;width:auto !important;height:36px;margin:0;padding:0 8px;border:0;border-radius:12px;background:var(--button-background);color:var(--button-text);font-size:12px;font-weight:500;cursor:pointer;">Link existing account</button>
+          <button id="googleCreateBtn" type="button" style="flex:1 1 0;width:auto !important;height:36px;margin:0;padding:0 8px;border:1px solid var(--border-color);border-radius:12px;background:var(--card-background);color:var(--text-color);font-size:12px;font-weight:500;cursor:pointer;">Create new account</button>
+        </div>
+      </div>
+
+      <script>
+      (function () {
+        'use strict';
+
+        var SUPABASE_URL = 'https://qsplvexeqsbrsgrfczog.supabase.co';
+        var SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFzcGx2ZXhlcXNicnNncmZjem9nIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjE0Mzk5OTksImV4cCI6MjA3NzAxNTk5OX0.QJV9XLvzoIPr1rE4LK4XOEoOAu-YCTQ-wkatNcqwlwE';
+
+        function parsePairs(str) {
+          var out = {};
+          str = (str || '').replace(/^[#?]/, '');
+          str.split('&').forEach(function (pair) {
+            if (!pair) return;
+            var i = pair.indexOf('=');
+            var k = i === -1 ? pair : pair.slice(0, i);
+            var v = i === -1 ? '' : pair.slice(i + 1);
+            try { out[decodeURIComponent(k)] = decodeURIComponent(v.replace(/\+/g, ' ')); }
+            catch (e) { out[k] = v; }
+          });
+          return out;
+        }
+
+        var hashParams = parsePairs(window.location.hash || '');
+        var searchParams = parsePairs(window.location.search || '');
+        var returnToken = hashParams.access_token || null;
+        var returnError = hashParams.error_description || hashParams.error ||
+          searchParams.error_description || searchParams.error || null;
+
+        // Popup return: send the token to the Chatify tab that opened us.
+        if (window.opener && (returnToken || returnError)) {
+          var payload = {
+            type: 'chatify-google-oauth',
+            access_token: returnToken,
+            error: returnError
+          };
+          var send = function () {
+            try { window.opener.postMessage(payload, window.location.origin); } catch (e) {}
+          };
+          send();
+          setTimeout(send, 120);
+          setTimeout(send, 500);
+          try { window.history.replaceState(null, '', window.location.pathname); } catch (e) {}
+          setTimeout(function () { try { window.close(); } catch (e) {} }, 700);
+          return;
+        }
+
+        var googleBtn = document.getElementById('googleSignInBtn');
+        var googleLabel = document.getElementById('googleSignInLabel');
+        var statusEl = document.getElementById('googleAuthStatus');
+        var panelEl = document.getElementById('googleLinkPanel');
+        var panelTextEl = document.getElementById('googleLinkText');
+        var linkBtn = document.getElementById('googleLinkBtn');
+        var createBtn = document.getElementById('googleCreateBtn');
+        var usernameInput = document.getElementById('usernameInput');
+        var pinInput = document.getElementById('pinInput');
+
+        if (!googleBtn || !window.supabase) return;
+
+        var googleSupabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+          auth: {
+            flowType: 'implicit',
+            detectSessionInUrl: false,
+            persistSession: false,
+            autoRefreshToken: false
+          }
+        });
+
+        var pendingAccessToken = null;
+        var busy = false;
+        var activeIntent = 'login';
+        var settingBtn = null;
+        var settingStatusEl = null;
+
+        function setIntent(intent) {
+          activeIntent = intent || 'login';
+          try { sessionStorage.setItem('chatifyGoogleIntent', activeIntent); } catch (e) {}
+        }
+        function getIntent() {
+          try { return sessionStorage.getItem('chatifyGoogleIntent') || activeIntent || 'login'; }
+          catch (e) { return activeIntent || 'login'; }
+        }
+        function clearIntent() {
+          activeIntent = 'login';
+          try { sessionStorage.removeItem('chatifyGoogleIntent'); } catch (e) {}
+        }
+        function rememberLink(username, email) {
+          try {
+            localStorage.setItem('chatifyGoogleLink', JSON.stringify({
+              username: username || '',
+              email: email || ''
+            }));
+          } catch (e) {}
+          refreshLinkSetting();
+        }
+        function savedLink() {
+          try { return JSON.parse(localStorage.getItem('chatifyGoogleLink') || 'null'); }
+          catch (e) { return null; }
+        }
+        function currentUsernameHint() {
+          try {
+            var saved = JSON.parse(localStorage.getItem('chatUser') || 'null');
+            return saved && saved.username ? String(saved.username).toLowerCase() : '';
+          } catch (e) { return ''; }
+        }
+        function setSettingStatus(message) {
+          if (settingStatusEl) settingStatusEl.textContent = message || '';
+        }
+        function refreshLinkSetting() {
+          if (!settingBtn || !settingStatusEl) return;
+          var link = savedLink();
+          var hint = currentUsernameHint();
+          if (link && link.email && (!hint || !link.username || hint === String(link.username).toLowerCase())) {
+            settingBtn.textContent = 'Google linked';
+            setSettingStatus('Linked to ' + link.email + '. Google sign-in now opens this same account automatically.');
+          } else {
+            settingBtn.textContent = 'Link Google account';
+            setSettingStatus('Not linked yet. Link once here, then Google sign-in opens this same username automatically. No code or PIN needed.');
+          }
+        }
+
+        function setStatus(message) {
+          if (!statusEl) return;
+          statusEl.textContent = message || '';
+          statusEl.style.display = message ? 'block' : 'none';
+        }
+
+        function setBusy(nextBusy, label) {
+          busy = nextBusy;
+          googleBtn.disabled = nextBusy;
+          if (linkBtn) linkBtn.disabled = nextBusy;
+          if (createBtn) createBtn.disabled = nextBusy;
+          if (settingBtn) settingBtn.disabled = nextBusy;
+          if (googleLabel) googleLabel.textContent = label || 'Google';
+        }
+
+        function deviceId() {
+          var id = localStorage.getItem('deviceId');
+          if (!id) {
+            id = crypto.randomUUID();
+            localStorage.setItem('deviceId', id);
+          }
+          return id;
+        }
+
+        async function postGoogleAuth(action, extra) {
+          if (!pendingAccessToken) return { error: 'Google sign-in expired. Tap Google again.' };
+
+          var body = {
+            action: action,
+            accessToken: pendingAccessToken,
+            deviceId: deviceId()
+          };
+          Object.assign(body, extra || {});
+
+          var response = await fetch(SUPABASE_URL + '/functions/v1/google-auth', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'apikey': SUPABASE_ANON_KEY,
+              'Authorization': 'Bearer ' + SUPABASE_ANON_KEY
+            },
+            body: JSON.stringify(body)
+          });
+
+          var result = {};
+          try { result = await response.json(); } catch (e) { result = {}; }
+
+          if (result.success && result.linked && !result.sessionToken) {
+            pendingAccessToken = null;
+            rememberLink(result.username, result.googleEmail);
+            return result;
+          }
+
+          if (result.success && result.sessionToken && result.username) {
+            rememberLink(result.username, result.googleEmail);
+            localStorage.setItem('chatSession', result.sessionToken);
+            if (result.expiresAt) localStorage.setItem('sessionExpiry', result.expiresAt);
+            if (result.deviceId) localStorage.setItem('deviceId', result.deviceId);
+            pendingAccessToken = null;
+            if (panelEl) panelEl.hidden = true;
+            setStatus('');
+            if (typeof window.proceedWithLogin === 'function') {
+              window.proceedWithLogin(result.username, !!result.isAdmin, result.sessionToken);
+            } else {
+              window.location.reload();
+            }
+            return result;
+          }
+
+          if (result.success) return { error: 'Google sign-in worked, but Chatify did not return a session.' };
+          return result;
+        }
+
+        function showPanel() {
+          if (panelTextEl) {
+            panelTextEl.textContent = 'Google verified you, but this Google account is not linked yet. Enter your existing username and PIN above and tap “Link existing account”, or choose a new username and PIN and tap “Create new account”.';
+          }
+          if (panelEl) panelEl.hidden = false;
+          if (usernameInput && !usernameInput.value.trim()) usernameInput.focus();
+        }
+
+        async function handleAccessToken(accessToken) {
+          if (busy) return;
+          if (localStorage.getItem('device_banned') === 'true') {
+            setStatus('Your device has been banned.');
+            clearIntent();
+            return;
+          }
+
+          var intent = getIntent();
+          setBusy(true, intent === 'link-current' ? 'Linking…' : 'Checking…');
+          pendingAccessToken = accessToken;
+
+          try {
+            if (intent === 'link-current') {
+              setSettingStatus('Linking Google to your current Chatify account…');
+              var chatSessionToken = localStorage.getItem('chatSession') ||
+                sessionStorage.getItem('chatSession');
+              var linkResult = await postGoogleAuth('googleLinkCurrent', {
+                chatSessionToken: chatSessionToken
+              });
+              clearIntent();
+              if (linkResult.success && linkResult.linked) {
+                refreshLinkSetting();
+                setSettingStatus(
+                  (linkResult.alreadyLinked ? 'Already linked' : 'Linked') +
+                  (linkResult.googleEmail ? ' to ' + linkResult.googleEmail : '') +
+                  '. Next time, tap Google on the sign-in screen and it opens @' +
+                  linkResult.username + ' automatically.'
+                );
+                var modal = document.getElementById('profileModal');
+                if (modal && !window.opener) modal.style.display = 'flex';
+                return;
+              }
+              setSettingStatus(linkResult.error || 'Linking failed. Log in with your username, then try again from Profile.');
+              return;
+            }
+
+            setStatus('Checking your Google account…');
+            var result = await postGoogleAuth('googleLogin');
+            clearIntent();
+            if (result.success) return;
+            if (result.needsUsername || result.needsLink) {
+              setStatus('');
+              showPanel();
+              return;
+            }
+            setStatus(result.error || 'Google sign-in failed. Try again.');
+          } catch (error) {
+            clearIntent();
+            if (intent === 'link-current') {
+              setSettingStatus('Linking failed: ' + error.message);
+            } else {
+              setStatus('Google sign-in failed: ' + error.message);
+            }
+          } finally {
+            setBusy(false, 'Google');
+          }
+        }
+
+        async function finishAccount(action) {
+          if (busy) return;
+          var username = usernameInput ? usernameInput.value.trim().toLowerCase() : '';
+          var pin = pinInput ? pinInput.value.trim() : '';
+
+          if (!username || !pin) {
+            setStatus(action === 'googleLink'
+              ? 'Enter your existing Chatify username and PIN above first.'
+              : 'Choose a username and PIN above first.');
+            if (usernameInput) usernameInput.focus();
+            return;
+          }
+          if (pin.length < 6) {
+            setStatus('Your PIN/password must be at least 6 characters.');
+            if (pinInput) pinInput.focus();
+            return;
+          }
+
+          setBusy(true, action === 'googleLink' ? 'Linking…' : 'Creating…');
+          setStatus(action === 'googleLink' ? 'Linking your account…' : 'Creating your account…');
+
+          try {
+            var result = await postGoogleAuth(action, { username: username, password: pin });
+            if (result.success) clearIntent();
+            if (!result.success) {
+              setStatus(result.error || 'That did not work. Check the username and PIN, then try again.');
+            }
+          } catch (error) {
+            setStatus('Google sign-in failed: ' + error.message);
+          } finally {
+            setBusy(false, 'Google');
+          }
+        }
+
+        function redirectUrl() {
+          return window.location.origin + window.location.pathname;
+        }
+
+        async function startGoogleSignIn(intent) {
+          if (busy) return;
+          intent = intent === 'link-current' ? 'link-current' : 'login';
+          if (intent === 'link-current' &&
+              !localStorage.getItem('chatSession') &&
+              !sessionStorage.getItem('chatSession')) {
+            setSettingStatus('Log in with your username first, then link Google from Profile.');
+            return;
+          }
+          setIntent(intent);
+          setBusy(true, 'Opening…');
+          if (intent === 'link-current') setSettingStatus('Opening Google sign-in…');
+          else setStatus('Opening Google sign-in…');
+
+          var popup = null;
+          try {
+            popup = window.open(
+              '',
+              'chatify_google_oauth',
+              'width=520,height=700,menubar=no,toolbar=no,location=yes,status=no,resizable=yes,scrollbars=yes'
+            );
+          } catch (e) { popup = null; }
+
+          // Popup blocked: use same-tab redirect instead of doing nothing.
+          if (!popup) {
+            try {
+              var redirectResult = await googleSupabase.auth.signInWithOAuth({
+                provider: 'google',
+                options: {
+                  redirectTo: redirectUrl(),
+                  queryParams: { prompt: 'select_account' }
+                }
+              });
+              if (redirectResult.error) throw redirectResult.error;
+            } catch (error) {
+              clearIntent();
+              setBusy(false, 'Google');
+              if (intent === 'link-current') setSettingStatus(error.message || 'Google sign-in could not start.');
+              else setStatus(error.message || 'Google sign-in could not start.');
+            }
+            return;
+          }
+
+          try {
+            popup.document.open();
+            popup.document.write('<!DOCTYPE html><html><head><meta charset="utf-8"><title>Chatify</title></head><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#eaf5ed;font-family:Roboto,system-ui,sans-serif;color:#1d3b2a;">Connecting to Google…</body></html>');
+            popup.document.close();
+          } catch (e) {}
+
+          try {
+            var result = await googleSupabase.auth.signInWithOAuth({
+              provider: 'google',
+              options: {
+                redirectTo: redirectUrl(),
+                skipBrowserRedirect: true,
+                queryParams: { prompt: 'select_account' }
+              }
+            });
+            if (result.error) throw result.error;
+            if (!result.data || !result.data.url) throw new Error('No Google sign-in URL returned.');
+            popup.location.href = result.data.url;
+            setBusy(false, 'Google');
+            if (intent === 'link-current') setSettingStatus('Finish Google sign-in in the popup.');
+            else setStatus('Finish Google sign-in in the popup.');
+          } catch (error) {
+            try { popup.close(); } catch (e) {}
+            clearIntent();
+            setBusy(false, 'Google');
+            if (intent === 'link-current') setSettingStatus(error.message || 'Google sign-in could not start.');
+            else setStatus(error.message || 'Google sign-in could not start.');
+          }
+        }
+
+        function installLinkSetting() {
+          var modal = document.getElementById('profileModal');
+          if (!modal || document.getElementById('googleLinkSetting')) return;
+          var content = modal.querySelector ? modal.querySelector('.profile-modal-content') : null;
+          if (!content) return;
+
+          var section = document.createElement('div');
+          section.id = 'googleLinkSetting';
+          section.style.cssText = 'margin-top:16px;padding-top:14px;border-top:1px solid var(--border-color);text-align:left;';
+
+          var title = document.createElement('div');
+          title.textContent = 'Google sign-in';
+          title.style.cssText = 'font-size:14px;font-weight:500;color:var(--text-color);margin-bottom:4px;';
+
+          settingStatusEl = document.createElement('div');
+          settingStatusEl.id = 'googleLinkSettingStatus';
+          settingStatusEl.setAttribute('role', 'status');
+          settingStatusEl.setAttribute('aria-live', 'polite');
+          settingStatusEl.style.cssText = 'font-size:12px;line-height:1.45;font-weight:500;color:var(--text-color);opacity:0.75;margin-bottom:10px;';
+
+          settingBtn = document.createElement('button');
+          settingBtn.id = 'googleLinkSettingBtn';
+          settingBtn.type = 'button';
+          settingBtn.textContent = 'Link Google account';
+          settingBtn.style.cssText = 'width:100% !important;height:38px;margin:0;padding:0 12px;border-radius:12px;border:1px solid var(--border-color);background:var(--card-background);color:var(--text-color);font-size:14px;font-weight:500;cursor:pointer;box-shadow:none;';
+          settingBtn.addEventListener('click', function () { startGoogleSignIn('link-current'); });
+
+          section.appendChild(title);
+          section.appendChild(settingStatusEl);
+          section.appendChild(settingBtn);
+          content.appendChild(section);
+
+          var profileBtn = document.getElementById('profileBtn');
+          if (profileBtn) profileBtn.addEventListener('click', refreshLinkSetting);
+          refreshLinkSetting();
+        }
+
+        if (document.readyState === 'loading') {
+          document.addEventListener('DOMContentLoaded', installLinkSetting);
+        } else {
+          installLinkSetting();
+        }
+
+        googleBtn.addEventListener('click', function () { startGoogleSignIn('login'); });
+        if (linkBtn) linkBtn.addEventListener('click', function () { finishAccount('googleLink'); });
+        if (createBtn) createBtn.addEventListener('click', function () { finishAccount('googleCreate'); });
+
+        window.addEventListener('message', function (event) {
+          if (event.origin !== window.location.origin) return;
+          var data = event.data;
+          if (!data || data.type !== 'chatify-google-oauth') return;
+          if (data.error) {
+            var wasLinking = getIntent() === 'link-current';
+            clearIntent();
+            setBusy(false, 'Google');
+            if (wasLinking) setSettingStatus('Google sign-in failed: ' + data.error);
+            else setStatus('Google sign-in failed: ' + data.error);
+            return;
+          }
+          if (!data.access_token) {
+            var wasLinking2 = getIntent() === 'link-current';
+            clearIntent();
+            setBusy(false, 'Google');
+            if (wasLinking2) setSettingStatus('Google sign-in did not return a token.');
+            else setStatus('Google sign-in did not return a token.');
+            return;
+          }
+          handleAccessToken(data.access_token);
+        });
+
+        // Same-tab redirect return.
+        if (!window.opener && (returnToken || returnError)) {
+          try { window.history.replaceState(null, '', window.location.pathname); } catch (e) {}
+          if (returnError) {
+            if (getIntent() === 'link-current') {
+              window.addEventListener('load', function () {
+                setSettingStatus('Google sign-in failed: ' + returnError);
+              });
+            } else {
+              setStatus('Google sign-in failed: ' + returnError);
+            }
+            clearIntent();
+          } else if (returnToken) {
+            window.addEventListener('load', function () { handleAccessToken(returnToken); });
+          }
+        }
+      })();
+      </script>
     </div>
     
     <!-- RIGHT PANEL: BRANDING -->
